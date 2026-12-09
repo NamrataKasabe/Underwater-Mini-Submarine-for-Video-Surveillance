@@ -1,0 +1,544 @@
+Upload instructions
+Open Arduino IDE.
+Create a new sketch named submarine.
+Paste the complete code.
+Select your ESP32 board.
+Select the correct COM port.
+Upload.
+Open Serial Monitor at 115200 baud.
+Connect your phone to Wi-Fi Underwater_ROV.
+Password: submarine123.
+Open http://192.168.4.1.
+
+
+
+
+code:
+
+
+/*
+  PROJECT: UNDERWATER MINI SUBMARINE FOR VIDEO SURVEILLANCE
+  CONTROLLER: ESP32
+  MOTOR DRIVERS: 2 x L298N
+  MOTORS: 3 DC THRUSTERS
+
+  Wi-Fi Control:
+  SSID: Underwater_ROV
+  Password: submarine123
+
+  Open browser:
+  http://192.168.4.1
+
+  GPIO CONNECTIONS:
+
+  LEFT THRUSTER:
+  IN1 = GPIO 26
+  IN2 = GPIO 27
+
+  RIGHT THRUSTER:
+  IN3 = GPIO 25
+  IN4 = GPIO 33
+
+  VERTICAL THRUSTER:
+  IN1 = GPIO 14 (Driver 2)
+  IN2 = GPIO 12 (Driver 2)
+*/
+
+#include <WiFi.h>
+#include <WebServer.h>
+
+// ---------------- WIFI SETTINGS ----------------
+
+const char* ssid = "Underwater_ROV";
+const char* password = "submarine123";
+
+WebServer server(80);
+
+// ---------------- MOTOR PIN DEFINITIONS ----------------
+
+// L298N DRIVER 1 - HORIZONTAL THRUSTERS
+
+#define LEFT_IN1  26
+#define LEFT_IN2  27
+
+#define RIGHT_IN1 25
+#define RIGHT_IN2 33
+
+// L298N DRIVER 2 - VERTICAL THRUSTER
+
+#define UP_IN1 14
+#define UP_IN2 12
+
+// ---------------- SAFETY SETTINGS ----------------
+
+unsigned long lastCommandTime = 0;
+const unsigned long commandTimeout = 1000;
+
+bool motorActive = false;
+
+// ---------------- STOP ALL MOTORS ----------------
+
+void stopMotors() {
+
+  digitalWrite(LEFT_IN1, LOW);
+  digitalWrite(LEFT_IN2, LOW);
+
+  digitalWrite(RIGHT_IN1, LOW);
+  digitalWrite(RIGHT_IN2, LOW);
+
+  digitalWrite(UP_IN1, LOW);
+  digitalWrite(UP_IN2, LOW);
+
+  motorActive = false;
+}
+
+// ---------------- LEFT THRUSTER CONTROL ----------------
+
+void leftForward() {
+  digitalWrite(LEFT_IN1, HIGH);
+  digitalWrite(LEFT_IN2, LOW);
+}
+
+void leftBackward() {
+  digitalWrite(LEFT_IN1, LOW);
+  digitalWrite(LEFT_IN2, HIGH);
+}
+
+// ---------------- RIGHT THRUSTER CONTROL ----------------
+
+void rightForward() {
+  digitalWrite(RIGHT_IN1, HIGH);
+  digitalWrite(RIGHT_IN2, LOW);
+}
+
+void rightBackward() {
+  digitalWrite(RIGHT_IN1, LOW);
+  digitalWrite(RIGHT_IN2, HIGH);
+}
+
+// ---------------- VERTICAL THRUSTER CONTROL ----------------
+
+void verticalUp() {
+  digitalWrite(UP_IN1, HIGH);
+  digitalWrite(UP_IN2, LOW);
+}
+
+void verticalDown() {
+  digitalWrite(UP_IN1, LOW);
+  digitalWrite(UP_IN2, HIGH);
+}
+
+// ---------------- MOVEMENT COMMANDS ----------------
+
+void moveForward() {
+
+  leftForward();
+  rightForward();
+
+  digitalWrite(UP_IN1, LOW);
+  digitalWrite(UP_IN2, LOW);
+
+  motorActive = true;
+}
+
+void moveBackward() {
+
+  leftBackward();
+  rightBackward();
+
+  digitalWrite(UP_IN1, LOW);
+  digitalWrite(UP_IN2, LOW);
+
+  motorActive = true;
+}
+
+void turnLeft() {
+
+  leftBackward();
+  rightForward();
+
+  digitalWrite(UP_IN1, LOW);
+  digitalWrite(UP_IN2, LOW);
+
+  motorActive = true;
+}
+
+void turnRight() {
+
+  leftForward();
+  rightBackward();
+
+  digitalWrite(UP_IN1, LOW);
+  digitalWrite(UP_IN2, LOW);
+
+  motorActive = true;
+}
+
+void moveUp() {
+
+  stopMotors();
+  verticalUp();
+
+  motorActive = true;
+}
+
+void moveDown() {
+
+  stopMotors();
+  verticalDown();
+
+  motorActive = true;
+}
+
+// ---------------- WEB CONTROL PAGE ----------------
+
+const char webpage[] PROGMEM = R"rawliteral(
+
+<!DOCTYPE html>
+<html>
+
+<head>
+
+<meta name="viewport"
+content="width=device-width, initial-scale=1">
+
+<title>Underwater ROV Controller</title>
+
+<style>
+
+body {
+  background: #071827;
+  color: white;
+  font-family: Arial;
+  text-align: center;
+  margin: 0;
+  padding: 20px;
+}
+
+h1 {
+  color: #00d4ff;
+  margin-top: 25px;
+}
+
+p {
+  color: #b9dce8;
+}
+
+.controls {
+  display: grid;
+  grid-template-columns: repeat(3, 90px);
+  gap: 12px;
+  justify-content: center;
+  margin: 30px auto;
+}
+
+button {
+  height: 65px;
+  border: none;
+  border-radius: 12px;
+  font-size: 17px;
+  font-weight: bold;
+  color: white;
+  background: #087da8;
+  touch-action: none;
+  user-select: none;
+}
+
+button:active {
+  background: #00c8ff;
+}
+
+.stop {
+  background: #d62828;
+}
+
+.vertical {
+  width: 145px;
+  margin: 8px;
+  background: #087da8;
+}
+
+.status {
+  color: #00e6a8;
+  margin-top: 25px;
+}
+
+</style>
+
+</head>
+
+<body>
+
+<h1>UNDERWATER ROV</h1>
+
+<p>ESP32 Wireless Submarine Control</p>
+
+<h3>Directional Control</h3>
+
+<div class="controls">
+
+<div></div>
+
+<button data-cmd="F">FORWARD</button>
+
+<div></div>
+
+<button data-cmd="L">LEFT</button>
+
+<button class="stop" data-cmd="S">STOP</button>
+
+<button data-cmd="R">RIGHT</button>
+
+<div></div>
+
+<button data-cmd="B">BACKWARD</button>
+
+<div></div>
+
+</div>
+
+<h3>Vertical Control</h3>
+
+<button class="vertical" data-cmd="U">
+ASCEND
+</button>
+
+<br>
+
+<button class="vertical" data-cmd="D">
+DESCEND
+</button>
+
+<p class="status" id="status">
+Connected to controller
+</p>
+
+<script>
+
+let activeCommand = null;
+let keepAlive = null;
+
+function sendCommand(command) {
+
+  fetch('/cmd?m=' + command)
+    .then(response => {
+      if (!response.ok) {
+        throw new Error('Command failed');
+      }
+      document.getElementById('status').innerText =
+        'Command: ' + command;
+    })
+    .catch(() => {
+      document.getElementById('status').innerText =
+        'Connection error';
+    });
+
+}
+
+function stopControl() {
+
+  if (keepAlive !== null) {
+    clearInterval(keepAlive);
+    keepAlive = null;
+  }
+
+  activeCommand = null;
+  sendCommand('S');
+
+}
+
+function startControl(command) {
+
+  if (command === 'S') {
+    stopControl();
+    return;
+  }
+
+  if (activeCommand === command) return;
+
+  if (keepAlive !== null) {
+    clearInterval(keepAlive);
+  }
+
+  activeCommand = command;
+
+  sendCommand(command);
+
+  keepAlive = setInterval(() => {
+    sendCommand(command);
+  }, 250);
+
+}
+
+document.querySelectorAll('button[data-cmd]')
+.forEach(button => {
+
+  button.addEventListener('pointerdown', event => {
+    event.preventDefault();
+    button.setPointerCapture(event.pointerId);
+    startControl(button.dataset.cmd);
+  });
+
+  button.addEventListener('pointerup', event => {
+    event.preventDefault();
+
+    if (button.dataset.cmd !== 'S') {
+      stopControl();
+    }
+  });
+
+  button.addEventListener('pointercancel', stopControl);
+  button.addEventListener('lostpointercapture', () => {
+    if (activeCommand !== null) stopControl();
+  });
+
+});
+
+window.addEventListener('blur', stopControl);
+
+window.addEventListener('pagehide', () => {
+  if (keepAlive !== null) {
+    clearInterval(keepAlive);
+  }
+});
+
+</script>
+
+</body>
+</html>
+
+)rawliteral";
+
+// ---------------- HANDLE WEBPAGE ----------------
+
+void handleRoot() {
+
+  server.send_P(
+    200,
+    "text/html",
+    webpage
+  );
+
+}
+
+// ---------------- HANDLE MOVEMENT REQUESTS ----------------
+
+void handleCommand() {
+
+  if (!server.hasArg("m")) {
+    server.send(400, "text/plain", "Missing command");
+    return;
+  }
+
+  String command = server.arg("m");
+
+  if (command == "F") {
+    moveForward();
+  }
+
+  else if (command == "B") {
+    moveBackward();
+  }
+
+  else if (command == "L") {
+    turnLeft();
+  }
+
+  else if (command == "R") {
+    turnRight();
+  }
+
+  else if (command == "U") {
+    moveUp();
+  }
+
+  else if (command == "D") {
+    moveDown();
+  }
+
+  else if (command == "S") {
+    stopMotors();
+  }
+
+  else {
+    stopMotors();
+    server.send(400, "text/plain", "Invalid command");
+    return;
+  }
+
+  if (command != "S") {
+    lastCommandTime = millis();
+  }
+
+  server.send(200, "text/plain", "OK");
+
+}
+
+// ---------------- SETUP ----------------
+
+void setup() {
+
+  Serial.begin(115200);
+
+  // Configure motor pins
+
+  pinMode(LEFT_IN1, OUTPUT);
+  pinMode(LEFT_IN2, OUTPUT);
+
+  pinMode(RIGHT_IN1, OUTPUT);
+  pinMode(RIGHT_IN2, OUTPUT);
+
+  pinMode(UP_IN1, OUTPUT);
+  pinMode(UP_IN2, OUTPUT);
+
+  // Stop all motors initially
+
+  stopMotors();
+
+  // Start ESP32 Wi-Fi access point
+
+  WiFi.mode(WIFI_AP);
+
+  WiFi.softAP(ssid, password);
+
+  Serial.println();
+  Serial.println("UNDERWATER ROV STARTED");
+
+  Serial.print("Wi-Fi Name: ");
+  Serial.println(ssid);
+
+  Serial.print("IP Address: ");
+  Serial.println(WiFi.softAPIP());
+
+  // Configure web server routes
+
+  server.on("/", HTTP_GET, handleRoot);
+
+  server.on("/cmd", HTTP_GET, handleCommand);
+
+  // Start server
+
+  server.begin();
+
+  Serial.println("Web server started");
+
+}
+
+// ---------------- MAIN LOOP ----------------
+
+void loop() {
+
+  server.handleClient();
+
+  // Automatic motor stop if control signal is lost
+
+  if (motorActive &&
+      millis() - lastCommandTime > commandTimeout) {
+
+    stopMotors();
+
+    Serial.println("SAFETY STOP: Connection timeout");
+
+  }
+
+}
